@@ -84,6 +84,19 @@ app.get('/donations/filtered', async (req, res) => {
   }
 });
 
+app.get('/donations/featured', async (req, res) => {
+  try {
+    const result = await donationCollection.find({})
+      .sort({ _id: -1 })
+      .limit(6)
+      .toArray();
+    res.send(result);
+  } catch (err) {
+    res.status(500).send({ error: 'Failed to fetch featured donations' });
+  }
+});
+
+
 // Additional endpoint to get all donations (for useLoaderData if needed)
 app.get('/donations', async (req, res) => {
   try {
@@ -95,6 +108,128 @@ app.get('/donations', async (req, res) => {
   }
 });
 
+
+
+/////////
+const { ObjectId } = require('mongodb');
+
+app.get('/donations/:id', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const result = await donationCollection.findOne({ _id: new ObjectId(id) });
+    if (!result) {
+      return res.status(404).send({ error: 'Donation not found' });
+    }
+    res.send(result);
+  } catch (err) {
+    console.error('Error in GET /donations/:id:', err);
+    res.status(500).send({ error: 'Failed to fetch donation', details: err.message });
+  }
+});
+
+const favoritesCollection = client.db("replate").collection("favorites");
+
+app.post('/favorites', async (req, res) => {
+  try {
+    const { userId, donationId } = req.body;
+    const exists = await favoritesCollection.findOne({ userId, donationId });
+    if (exists) return res.status(409).send({ message: 'Already in favorites' });
+
+    const result = await favoritesCollection.insertOne({ userId, donationId });
+    res.send(result);
+  } catch (err) {
+    console.error('Error in POST /favorites:', err);
+    res.status(500).send({ error: 'Failed to add favorite', details: err.message });
+  }
+});
+
+app.delete('/favorites/:userId/:donationId', async (req, res) => {
+  try {
+    const { userId, donationId } = req.params;
+    const result = await favoritesCollection.deleteOne({ userId, donationId });
+    res.send(result);
+  } catch (err) {
+    console.error('Error in DELETE /favorites:', err);
+    res.status(500).send({ error: 'Failed to remove favorite', details: err.message });
+  }
+});
+
+
+app.post('/donations/:id/request', async (req, res) => {
+  try {
+    const { requesterId, pickupTime } = req.body;
+    const id = req.params.id;
+
+    const updateResult = await donationCollection.updateOne(
+      { _id: new ObjectId(id), status: 'Available' },
+      {
+        $set: {
+          status: 'Requested',
+          charity: requesterId,
+          pickup_time: pickupTime,
+        }
+      }
+    );
+
+    if (updateResult.modifiedCount === 0) {
+      return res.status(400).send({ message: 'Already requested or not available' });
+    }
+
+    res.send({ message: 'Request successful', updateResult });
+  } catch (err) {
+    console.error('Error in POST /donations/:id/request:', err);
+    res.status(500).send({ error: 'Failed to request donation', details: err.message });
+  }
+});
+
+
+const reviewsCollection = client.db("replate").collection("reviews");
+
+app.post('/donations/:id/reviews', async (req, res) => {
+  try {
+    const { userId, userName, rating, comment } = req.body; // Add userName here
+    const donationId = req.params.id;
+
+    const review = {
+      userId,
+      userName, // Store the user name
+      donationId,
+      rating,
+      comment,
+      createdAt: new Date()
+    };
+
+    const result = await reviewsCollection.insertOne(review);
+    res.send(result);
+  } catch (err) {
+    console.error('Error in POST /donations/:id/reviews:', err);
+    res.status(500).send({ error: 'Failed to submit review', details: err.message });
+  }
+});
+
+
+app.get('/donations/:id/reviews', async (req, res) => {
+  try {
+    const donationId = req.params.id;
+    const reviews = await reviewsCollection
+      .find({ donationId })
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    res.send(reviews);
+  } catch (err) {
+    console.error('Error fetching reviews:', err);
+    res.status(500).send({ error: 'Failed to fetch reviews', details: err.message });
+  }
+});
+
+
+
+
+
+
+
+//////
     console.log("Connected to MongoDB and ready for API requests");
   } catch (err) {
     console.error('MongoDB connection error:', err);
