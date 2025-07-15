@@ -157,31 +157,54 @@ app.delete('/favorites/:userId/:donationId', async (req, res) => {
 
 app.post('/donations/:id/request', async (req, res) => {
   try {
-    const { requesterId, pickupTime } = req.body;
-    const id = req.params.id;
+    const { requesterId, pickupTime, requesterName } = req.body;
+    const donationId = req.params.id;
 
+    // First, check if donation is still available
+    const donation = await donationCollection.findOne({ 
+      _id: new ObjectId(donationId), 
+      status: 'Available' 
+    });
+
+    if (!donation) {
+      return res.status(400).send({ message: 'Donation not available' });
+    }
+
+    // Create request record
+    const request = {
+      donationId,
+      requesterId,
+      requesterName,
+      pickupTime,
+      status: 'Pending', // Pending, Approved, Rejected
+      createdAt: new Date()
+    };
+
+    // Insert request
+    const requestResult = await requestsCollection.insertOne(request);
+
+    // Update donation status (but keep original data)
     const updateResult = await donationCollection.updateOne(
-      { _id: new ObjectId(id), status: 'Available' },
+      { _id: new ObjectId(donationId) },
       {
         $set: {
           status: 'Requested',
-          charity: requesterId,
-          pickup_time: pickupTime,
+          requestCount: (donation.requestCount || 0) + 1,
+          lastRequestAt: new Date()
         }
       }
     );
 
-    if (updateResult.modifiedCount === 0) {
-      return res.status(400).send({ message: 'Already requested or not available' });
-    }
-
-    res.send({ message: 'Request successful', updateResult });
+    res.send({ 
+      message: 'Request submitted successfully', 
+      requestId: requestResult.insertedId,
+      updateResult 
+    });
   } catch (err) {
     console.error('Error in POST /donations/:id/request:', err);
-    res.status(500).send({ error: 'Failed to request donation', details: err.message });
+    res.status(500).send({ error: 'Failed to submit request', details: err.message });
   }
 });
-
 
 const reviewsCollection = client.db("replate").collection("reviews");
 
