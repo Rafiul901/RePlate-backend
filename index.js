@@ -126,30 +126,74 @@ async function run() {
     });
 
     // Favorites endpoints
-    app.post('/favorites', async (req, res) => {
-      try {
-        const { userId, donationId } = req.body;
-        const exists = await favoritesCollection.findOne({ userId, donationId });
-        if (exists) return res.status(409).send({ message: 'Already in favorites' });
 
-        const result = await favoritesCollection.insertOne({ userId, donationId });
-        res.send(result);
-      } catch (err) {
-        console.error('Error in POST /favorites:', err);
-        res.status(500).send({ error: 'Failed to add favorite', details: err.message });
-      }
-    });
 
-    app.delete('/favorites/:userId/:donationId', async (req, res) => {
-      try {
-        const { userId, donationId } = req.params;
-        const result = await favoritesCollection.deleteOne({ userId, donationId });
-        res.send(result);
-      } catch (err) {
-        console.error('Error in DELETE /favorites:', err);
-        res.status(500).send({ error: 'Failed to remove favorite', details: err.message });
-      }
+// Add to favorites
+app.post('/favorites', async (req, res) => {
+  try {
+    const { userId, donationId } = req.body;
+    
+    // Validate required fields
+    if (!userId || !donationId) {
+      return res.status(400).send({ error: 'userId and donationId are required' });
+    }
+
+    const exists = await favoritesCollection.findOne({ userId, donationId });
+    if (exists) {
+      return res.status(409).send({ message: 'Already in favorites' });
+    }
+
+    const result = await favoritesCollection.insertOne({ 
+      userId, 
+      donationId,
+      createdAt: new Date() // Optional: add timestamp
     });
+    
+    res.status(201).send(result);
+  } catch (err) {
+    console.error('Error in POST /favorites:', err);
+    res.status(500).send({ error: 'Failed to add favorite', details: err.message });
+  }
+});
+
+// Get all favorites for a user
+app.get('/favorites/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    
+    if (!userId) {
+      return res.status(400).send({ error: 'userId is required' });
+    }
+
+    const favorites = await favoritesCollection.find({ userId }).toArray();
+    res.send(favorites);
+  } catch (err) {
+    console.error('Error in GET /favorites:', err);
+    res.status(500).send({ error: 'Failed to get favorites', details: err.message });
+  }
+});
+
+// Remove from favorites
+app.delete('/favorites/:userId/:donationId', async (req, res) => {
+  try {
+    const { userId, donationId } = req.params;
+    
+    if (!userId || !donationId) {
+      return res.status(400).send({ error: 'userId and donationId are required' });
+    }
+
+    const result = await favoritesCollection.deleteOne({ userId, donationId });
+    
+    if (result.deletedCount === 0) {
+      return res.status(404).send({ message: 'Favorite not found' });
+    }
+    
+    res.send({ message: 'Favorite removed successfully', result });
+  } catch (err) {
+    console.error('Error in DELETE /favorites:', err);
+    res.status(500).send({ error: 'Failed to remove favorite', details: err.message });
+  }
+});
 
     // FIXED: Request donation endpoint
     app.post('/donations/:id/request', async (req, res) => {
@@ -356,6 +400,59 @@ app.post('/create-payment-intent', async (req, res) => {
         res.status(500).send({ error: 'Failed to submit role request' });
       }
     });
+
+    ///
+    app.get('/my-reviews/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const reviews = await reviewsCollection
+      .find({ userId })
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    // Optionally populate donation details
+    const donationIds = reviews.map(r => new ObjectId(r.donationId));
+    const donations = await donationCollection
+      .find({ _id: { $in: donationIds } })
+      .toArray();
+
+    const donationMap = {};
+    donations.forEach(d => {
+      donationMap[d._id.toString()] = {
+        title: d.title,
+        restaurant: d.restaurant
+      };
+    });
+
+    const enrichedReviews = reviews.map(r => ({
+      ...r,
+      donationTitle: donationMap[r.donationId]?.title || 'Untitled Donation',
+      restaurant: donationMap[r.donationId]?.restaurant || 'Unknown'
+    }));
+
+    res.send(enrichedReviews);
+  } catch (err) {
+    console.error('Error fetching user reviews:', err);
+    res.status(500).send({ error: 'Failed to fetch user reviews' });
+  }
+});
+
+
+app.delete('/reviews/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = await reviewsCollection.deleteOne({ _id: new ObjectId(id) });
+    if (result.deletedCount === 0) {
+      return res.status(404).send({ message: 'Review not found' });
+    }
+    res.send({ message: 'Review deleted' });
+  } catch (err) {
+    console.error('Error deleting review:', err);
+    res.status(500).send({ error: 'Failed to delete review' });
+  }
+});
+
+    ///
 
     console.log("Connected to MongoDB and ready for API requests");
   } catch (err) {
