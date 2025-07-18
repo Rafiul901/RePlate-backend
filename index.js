@@ -360,46 +360,86 @@ app.post('/create-payment-intent', async (req, res) => {
 });
 
 
-    app.post('/charity-role/success', async (req, res) => {
+app.post('/charity-role/success', async (req, res) => {
+  try {
+    const { paymentIntentId, organizationName, mission } = req.body;
+    console.log('Processing charity role success:', { paymentIntentId, organizationName, mission });
+
+    if (!paymentIntentId || !organizationName || !mission) {
+      console.error('Missing required fields:', { paymentIntentId, organizationName, mission });
+      return res.status(400).send({ error: 'Missing required fields' });
+    }
+
+    // Retrieve payment intent from Stripe
+    const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
+    console.log('PaymentIntent retrieved:', paymentIntent.id);
+
+    // Try multiple ways to get the email
+    let email = null;
+    
+    // Method 1: From charges billing details
+    if (paymentIntent?.charges?.data?.[0]?.billing_details?.email) {
+      email = paymentIntent.charges.data[0].billing_details.email;
+      console.log('Email from billing details:', email);
+    }
+    
+    // Method 2: From payment method (if available)
+    if (!email && paymentIntent?.payment_method) {
       try {
-        const { sessionId, organizationName, mission } = req.body;
-        if (!sessionId || !organizationName || !mission) {
-          return res.status(400).send({ error: 'Missing required fields' });
-        }
-
-        const session = await stripe.checkout.sessions.retrieve(sessionId);
-        const email = session.customer_email;
-        const amount = session.amount_total;
-
-        // Save role request
-        const roleRequest = {
-          email,
-          organizationName,
-          mission,
-          transactionId: session.payment_intent,
-          status: 'Pending',
-          createdAt: new Date()
-        };
-
-        await roleRequestsCollection.insertOne(roleRequest);
-
-        // Save transaction log
-        const transaction = {
-          email,
-          transactionId: session.payment_intent,
-          amount,
-          date: new Date(),
-          purpose: 'Charity Role Request'
-        };
-
-        await transactionsCollection.insertOne(transaction);
-
-        res.send({ success: true, message: 'Request submitted' });
-      } catch (err) {
-        console.error('Error in /charity-role/success:', err);
-        res.status(500).send({ error: 'Failed to submit role request' });
+        const paymentMethod = await stripe.paymentMethods.retrieve(paymentIntent.payment_method);
+        email = paymentMethod?.billing_details?.email;
+        console.log('Email from payment method:', email);
+      } catch (pmError) {
+        console.log('Could not retrieve payment method:', pmError.message);
       }
+    }
+
+    const amount = paymentIntent.amount;
+    console.log('Payment amount:', amount);
+
+    if (!email) {
+      console.error('No email found in payment intent');
+      return res.status(400).send({ error: 'Email not found from Stripe' });
+    }
+
+    // Save charity role request
+    const roleRequest = {
+      email,
+      organizationName,
+      mission,
+      transactionId: paymentIntentId,
+      status: 'Pending',
+      createdAt: new Date()
+    };
+
+    console.log('Saving role request:', roleRequest);
+    const roleResult = await roleRequestsCollection.insertOne(roleRequest);
+    console.log('Role request saved with ID:', roleResult.insertedId);
+
+    // Save transaction log
+    const transaction = {
+      email,
+      transactionId: paymentIntentId,
+      amount,
+      date: new Date(),
+      purpose: 'Charity Role Request'
+    };
+
+    console.log('Saving transaction:', transaction);
+    const txResult = await transactionsCollection.insertOne(transaction);
+    console.log('Transaction saved with ID:', txResult.insertedId);
+
+    res.send({ 
+      success: true, 
+      message: 'Charity role request submitted',
+      roleRequestId: roleResult.insertedId,
+      transactionId: txResult.insertedId
     });
+  } catch (err) {
+    console.error('Error in /charity-role/success:', err);
+    res.status(500).send({ error: 'Failed to submit charity role request', details: err.message });
+  }
+});
 
     ///
     app.get('/my-reviews/:userId', async (req, res) => {
@@ -437,6 +477,50 @@ app.post('/create-payment-intent', async (req, res) => {
   }
 });
 
+// Get charity role request transactions for a user
+app.get('/charity-role/transactions/:email', async (req, res) => {
+  try {
+    const email = req.params.email;
+    console.log('Fetching transactions for email:', email);
+
+    // Get all role requests by user
+    const roleRequests = await roleRequestsCollection
+      .find({ email })
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    console.log('Found role requests:', roleRequests.length);
+
+    // Get all transactions for charity role
+    const transactions = await transactionsCollection
+      .find({ email, purpose: 'Charity Role Request' })
+      .toArray();
+
+    console.log('Found transactions:', transactions.length);
+
+    // Join both by transactionId
+    const result = roleRequests.map(request => {
+      const tx = transactions.find(t => t.transactionId === request.transactionId);
+      console.log(`Request ${request.transactionId}: found transaction = ${!!tx}`);
+      
+      return {
+        transactionId: request.transactionId,
+        amount: tx?.amount || 0,
+        date: tx?.date || request.createdAt,
+        status: request.status,
+        organizationName: request.organizationName, // Add this for debugging
+        mission: request.mission // Add this for debugging
+      };
+    });
+
+    console.log('Returning result:', result);
+    res.send(result);
+  } catch (err) {
+    console.error('Error in GET /charity-role/transactions:', err);
+    res.status(500).send({ error: 'Failed to fetch charity role transactions' });
+  }
+});
+
 
 app.delete('/reviews/:id', async (req, res) => {
   try {
@@ -449,6 +533,28 @@ app.delete('/reviews/:id', async (req, res) => {
   } catch (err) {
     console.error('Error deleting review:', err);
     res.status(500).send({ error: 'Failed to delete review' });
+  }
+});
+
+app.get('/debug/charity-data/:email', async (req, res) => {
+  try {
+    const email = req.params.email;
+    
+    const roleRequests = await roleRequestsCollection.find({ email }).toArray();
+    const transactions = await transactionsCollection.find({ email }).toArray();
+    
+    res.send({
+      email,
+      roleRequests,
+      transactions,
+      summary: {
+        totalRoleRequests: roleRequests.length,
+        totalTransactions: transactions.length,
+        charityTransactions: transactions.filter(t => t.purpose === 'Charity Role Request').length
+      }
+    });
+  } catch (err) {
+    res.status(500).send({ error: err.message });
   }
 });
 
