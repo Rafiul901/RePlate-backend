@@ -27,9 +27,11 @@ async function run() {
     const donationCollection = client.db("replate").collection("donations");
     const favoritesCollection = client.db("replate").collection("favorites");
     const reviewsCollection = client.db("replate").collection("reviews");
-    const requestsCollection = client.db("replate").collection("requests"); // ADDED THIS
+    const requestsCollection = client.db("replate").collection("requests"); 
     const roleRequestsCollection = client.db("replate").collection("charityRoleRequests");
     const transactionsCollection = client.db("replate").collection("transactions");
+    const usersCollection = client.db("replate").collection("users");
+
 
     // ✅ GET all donations with filters
     app.get('/donations/filtered', async (req, res) => {
@@ -558,7 +560,72 @@ app.get('/debug/charity-data/:email', async (req, res) => {
   }
 });
 
-    ///
+    
+
+
+
+
+///
+app.put('/users/:email', async (req, res) => {
+  const email = req.params.email;
+  const userData = req.body;
+
+  const result = await usersCollection.updateOne(
+    { email },
+    { $set: userData },
+    { upsert: true }
+  );
+
+  res.send(result);
+});
+
+app.get('/users/:email', async (req, res) => {
+  try {
+    const email = req.params.email;
+    const user = await usersCollection.findOne({ email });
+    if (!user) return res.status(404).send({ error: 'User not found' });
+    res.send(user);
+  } catch (err) {
+    res.status(500).send({ error: 'Failed to get user', details: err.message });
+  }
+});
+
+app.patch('/users/:email/role', async (req, res) => {
+  try {
+    const email = req.params.email;
+    const { role } = req.body;
+
+    const result = await usersCollection.updateOne(
+      { email },
+      { $set: { role } }
+    );
+
+    res.send(result);
+  } catch (err) {
+    res.status(500).send({ error: 'Failed to update role', details: err.message });
+  }
+});
+
+app.get('/users', async (req, res) => {
+  try {
+    const users = await usersCollection.find().toArray();
+    res.send(users);
+  } catch (err) {
+    res.status(500).send({ error: 'Failed to get users', details: err.message });
+  }
+});
+
+
+
+
+
+
+
+
+
+
+
+
 
     console.log("Connected to MongoDB and ready for API requests");
   } catch (err) {
