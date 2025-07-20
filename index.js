@@ -615,6 +615,48 @@ app.get('/users', async (req, res) => {
   }
 });
 
+////
+
+
+// POST /donations - Create new donation by restaurant
+const pendingDonationCollection = client.db("replate").collection("pendingDonations");
+
+app.post('/pending-donations', async (req, res) => {
+  try {
+    const donation = req.body;
+
+    // Validate required fields
+    const requiredFields = [
+      'title',
+      'foodType',
+      'quantity',
+      'pickupWindow',
+      'location',
+      'restaurantName',
+      'restaurantEmail',
+      'image'
+    ];
+    const missingFields = requiredFields.filter(field => !donation[field]);
+    if (missingFields.length > 0) {
+      return res.status(400).send({
+        error: 'Missing required fields',
+        fields: missingFields
+      });
+    }
+
+    // Add default values
+    donation.status = 'Pending';
+    donation.createdAt = new Date();
+    donation.requestCount = 0;
+
+    const result = await pendingDonationCollection.insertOne(donation);
+    res.status(201).send({ insertedId: result.insertedId });
+  } catch (err) {
+    console.error('Error in POST /pending-donations:', err);
+    res.status(500).send({ error: 'Failed to add pending donation', details: err.message });
+  }
+});
+
 
 
 
