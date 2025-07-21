@@ -658,6 +658,39 @@ app.post('/pending-donations', async (req, res) => {
 });
 
 
+// GET /pending-donations?email=restaurant@example.com
+app.get('/pending-donations', async (req, res) => {
+  const email = req.query.email;
+  if (!email) return res.status(400).send({ error: 'Email is required' });
+
+  try {
+    const donations = await pendingDonationCollection.find({ restaurantEmail: email }).toArray();
+    res.send(donations);
+  } catch (err) {
+    res.status(500).send({ error: 'Failed to fetch donations', details: err.message });
+  }
+});
+
+
+// PATCH /pending-donations/:id
+app.patch('/pending-donations/:id', async (req, res) => {
+  const { id } = req.params;
+  const updatedData = req.body;
+
+  try {
+    const result = await pendingDonationCollection.updateOne(
+      { _id: new ObjectId(id), status: { $ne: 'Rejected' } },
+      { $set: updatedData }
+    );
+    res.send(result);
+  } catch (err) {
+    res.status(500).send({ error: 'Failed to update donation', details: err.message });
+  }
+});
+
+///////////
+
+//////////
 
 
 
