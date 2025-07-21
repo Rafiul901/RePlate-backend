@@ -689,7 +689,154 @@ app.patch('/pending-donations/:id', async (req, res) => {
 });
 
 ///////////
+// Add these endpoints to your existing backend code
 
+// Get all requests for a restaurant's donations
+app.get('/restaurant/requests/:restaurantEmail', async (req, res) => {
+  try {
+    const { restaurantEmail } = req.params;
+    
+    // First get all donations by this restaurant
+    const donations = await donationCollection.find({ 
+      restaurantEmail: restaurantEmail 
+    }).toArray();
+    
+    const donationIds = donations.map(d => d._id.toString());
+    
+    // Get all requests for these donations with donation details
+    const requests = await requestsCollection.aggregate([
+      {
+        $match: { donationId: { $in: donationIds } }
+      },
+      {
+        $addFields: {
+          donationObjectId: { $toObjectId: "$donationId" }
+        }
+      },
+      {
+        $lookup: {
+          from: "donations",
+          localField: "donationObjectId",
+          foreignField: "_id",
+          as: "donationDetails"
+        }
+      },
+      {
+        $unwind: "$donationDetails"
+      },
+      {
+        $lookup: {
+          from: "users", // Assuming you have user details
+          localField: "requesterId",
+          foreignField: "_id", // or email if you're using email as ID
+          as: "charityDetails"
+        }
+      },
+      {
+        $sort: { createdAt: -1 }
+      }
+    ]).toArray();
+
+    res.send(requests);
+  } catch (err) {
+    console.error('Error fetching restaurant requests:', err);
+    res.status(500).send({ error: 'Failed to fetch requests', details: err.message });
+  }
+});
+
+// Accept a request and reject others for the same donation
+app.patch('/requests/:requestId/accept', async (req, res) => {
+  try {
+    const { requestId } = req.params;
+    
+    // Get the request details first
+    const request = await requestsCollection.findOne({ 
+      _id: new ObjectId(requestId) 
+    });
+    
+    if (!request) {
+      return res.status(404).send({ error: 'Request not found' });
+    }
+    
+    // Accept this request
+    await requestsCollection.updateOne(
+      { _id: new ObjectId(requestId) },
+      { 
+        $set: { 
+          status: 'Accepted', 
+          acceptedAt: new Date() 
+        } 
+      }
+    );
+    
+    // Reject all other requests for the same donation
+    await requestsCollection.updateMany(
+      { 
+        donationId: request.donationId,
+        _id: { $ne: new ObjectId(requestId) }
+      },
+      { 
+        $set: { 
+          status: 'Rejected', 
+          rejectedAt: new Date(),
+          rejectionReason: 'Another request was accepted'
+        } 
+      }
+    );
+    
+    // Update donation status
+    await donationCollection.updateOne(
+      { _id: new ObjectId(request.donationId) },
+      { 
+        $set: { 
+          status: 'Reserved',
+          reservedFor: request.requesterId,
+          reservedAt: new Date()
+        } 
+      }
+    );
+    
+    res.send({ 
+      message: 'Request accepted successfully',
+      acceptedRequestId: requestId,
+      donationId: request.donationId
+    });
+  } catch (err) {
+    console.error('Error accepting request:', err);
+    res.status(500).send({ error: 'Failed to accept request', details: err.message });
+  }
+});
+
+// Reject a specific request
+app.patch('/requests/:requestId/reject', async (req, res) => {
+  try {
+    const { requestId } = req.params;
+    const { rejectionReason } = req.body;
+    
+    const result = await requestsCollection.updateOne(
+      { _id: new ObjectId(requestId) },
+      { 
+        $set: { 
+          status: 'Rejected',
+          rejectedAt: new Date(),
+          rejectionReason: rejectionReason || 'Request declined by restaurant'
+        } 
+      }
+    );
+    
+    if (result.matchedCount === 0) {
+      return res.status(404).send({ error: 'Request not found' });
+    }
+    
+    res.send({ 
+      message: 'Request rejected successfully',
+      rejectedRequestId: requestId
+    });
+  } catch (err) {
+    console.error('Error rejecting request:', err);
+    res.status(500).send({ error: 'Failed to reject request', details: err.message });
+  }
+});
 //////////
 
 
