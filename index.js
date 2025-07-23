@@ -31,6 +31,8 @@ async function run() {
     const roleRequestsCollection = client.db("replate").collection("charityRoleRequests");
     const transactionsCollection = client.db("replate").collection("transactions");
     const usersCollection = client.db("replate").collection("users");
+    const pendingDonationCollection = client.db("replate").collection("pendingDonations");
+    const charityRequestsCollection = client.db("replate").collection("charityRequests");
 
 
     // ✅ GET all donations with filters
@@ -62,6 +64,31 @@ app.delete('/pending-donations/:id', async (req, res) => {
     res.send(result);
   } catch (err) {
     res.status(500).send({ error: 'Failed to delete pending donation', details: err.message });
+  }
+});
+
+app.get('/verified-donations', async (req, res) => {
+  try {
+    const donations = await donationCollection
+      .find({ status: 'Verified' })
+      .toArray();
+    res.send(donations);
+  } catch (err) {
+    res.status(500).send({ error: 'Failed to fetch verified donations' });
+  }
+});
+app.patch('/donations/:id/feature', async (req, res) => {
+  const { id } = req.params;
+  const { isFeatured } = req.body;
+
+  try {
+    const result = await donationCollection.updateOne(
+      { _id: new ObjectId(id) },
+      { $set: { isFeatured } }
+    );
+    res.send(result);
+  } catch (err) {
+    res.status(500).send({ error: 'Failed to feature donation', details: err.message });
   }
 });
 
@@ -230,70 +257,84 @@ app.delete('/favorites/:userId/:donationId', async (req, res) => {
 });
 
     // FIXED: Request donation endpoint
-    app.post('/donations/:id/request', async (req, res) => {
-      try {
-        const { requesterId, pickupTime, requesterName } = req.body;
-        const donationId = req.params.id;
+app.post('/donations/:id/request', async (req, res) => {
+  try {
+    const {
+      requesterId,
+      pickupTime,
+      requesterName,
+      charityEmail,
+      charityName,
+      requestDescription
+    } = req.body;
+    
+    const donationId = req.params.id;
 
-        // First, check if donation is still available
-        const donation = await donationCollection.findOne({ 
-          _id: new ObjectId(donationId), 
-          status: 'Available' 
-        });
-
-        if (!donation) {
-          return res.status(400).send({ message: 'Donation not available' });
-        }
-
-        // Create request record
-        const request = {
-          donationId,
-          requesterId,
-          requesterName,
-          pickupTime,
-          status: 'Pending', // Pending, Approved, Rejected
-          createdAt: new Date()
-        };
-
-        // Insert request
-        const requestResult = await requestsCollection.insertOne(request);
-
-        // Update donation status (but keep original data)
-        const updateResult = await donationCollection.updateOne(
-          { _id: new ObjectId(donationId) },
-          {
-            $set: {
-              status: 'Requested',
-              requestCount: (donation.requestCount || 0) + 1,
-              lastRequestAt: new Date()
-            }
-          }
-        );
-
-        res.send({ 
-          message: 'Request submitted successfully', 
-          requestId: requestResult.insertedId,
-          updateResult 
-        });
-      } catch (err) {
-        console.error('Error in POST /donations/:id/request:', err);
-        res.status(500).send({ error: 'Failed to submit request', details: err.message });
-      }
+    // Check if donation is available
+    const donation = await donationCollection.findOne({
+      _id: new ObjectId(donationId),
+      status: 'Available'
     });
+
+    if (!donation) {
+      return res.status(400).send({ message: 'Donation not available' });
+    }
+
+    // Prevent duplicate request
+    const existing = await requestsCollection.findOne({ donationId, charityEmail });
+    if (existing) {
+      return res.status(409).send({ message: 'You have already requested this donation' });
+    }
+
+    // ✅ Add more donation fields to request record
+    const request = {
+      donationId,
+      donationTitle: donation.title || 'Untitled Donation',
+      donationType: donation.food_type || donation.type || 'Unknown',
+      donationQuantity: donation.quantity_kg || donation.quantity || 'N/A',
+      restaurantName: donation.restaurant || donation.restaurant_name || 'Unknown',
+      restaurantEmail: donation.restaurant_email || donation.restaurantEmail || 'N/A',
+foodType: donation.foodType || 'Unknown',
+      requesterId,
+      requesterName,
+      charityEmail,
+      charityName,
+      requestDescription,
+      pickupTime,
+      status: 'Pending',
+      createdAt: new Date()
+    };
+
+    const requestResult = await requestsCollection.insertOne(request);
+
+    res.send({
+      message: 'Request submitted successfully',
+      requestId: requestResult.insertedId
+    });
+
+  } catch (err) {
+    console.error('Error in POST /donations/:id/request:', err);
+    res.status(500).send({ error: 'Failed to submit request', details: err.message });
+  }
+});
+
+
 
     // Get all requests for a donation
-    app.get('/donations/:id/requests', async (req, res) => {
-      try {
-        const donationId = req.params.id;
-        const requests = await requestsCollection
-          .find({ donationId })
-          .sort({ createdAt: -1 })
-          .toArray();
-        res.send(requests);
-      } catch (err) {
-        res.status(500).send({ error: 'Failed to fetch requests' });
-      }
-    });
+ // Get all requests made by a specific charity
+app.get('/donation-requests', async (req, res) => {
+  try {
+    const { charityEmail, status } = req.query;
+    const filter = { charityEmail };
+    if (status) filter.status = status;
+
+    const requests = await requestsCollection.find(filter).sort({ createdAt: -1 }).toArray();
+    res.send(requests);
+  } catch (err) {
+    res.status(500).send({ error: 'Failed to fetch donation requests' });
+  }
+});
+
 
     // Approve/reject a request
     app.patch('/requests/:requestId', async (req, res) => {
@@ -474,6 +515,61 @@ app.post('/charity-role/success', async (req, res) => {
     res.status(500).send({ error: 'Failed to submit charity role request', details: err.message });
   }
 });
+
+// GET all charity role requests
+app.get('/role-requests', async (req, res) => {
+  try {
+    const requests = await roleRequestsCollection.find().toArray();
+    res.send(requests);
+  } catch (err) {
+    console.error('Error fetching role requests:', err);
+    res.status(500).send({ error: 'Failed to fetch role requests' });
+  }
+});
+;
+
+app.patch('/role-requests/:id', async (req, res) => {
+  const { id } = req.params;
+  const { status } = req.body;
+
+  try {
+    const result = await roleRequestsCollection.updateOne(  
+      { _id: new ObjectId(id) },
+      { $set: { status } }
+    );
+
+    res.send(result);
+  } catch (err) {
+    console.error('Failed to update role request:', err);
+    res.status(500).send({ error: 'Failed to update role request', details: err.message });
+  }
+});
+
+//
+app.get('/charity-requests', async (req, res) => {
+  try {
+    const requests = await charityRequestsCollection.find().toArray();
+    res.send(requests);
+  } catch (err) {
+    console.error('Error fetching charity requests:', err);
+    res.status(500).send({ error: 'Failed to fetch charity requests' });
+  }
+});
+
+app.delete('/charity-requests/:id', async (req, res) => {
+  const { id } = req.params;
+  try {
+    const result = await charityRequestsCollection.deleteOne({ _id: new ObjectId(id) });
+    if (result.deletedCount === 0) {
+      return res.status(404).send({ error: 'Request not found' });
+    }
+    res.send(result);
+  } catch (err) {
+    console.error('Error deleting charity request:', err);
+    res.status(500).send({ error: 'Failed to delete charity request' });
+  }
+});
+
 
     ///
     app.get('/my-reviews/:userId', async (req, res) => {
@@ -662,7 +758,7 @@ app.delete('/users/:email', async (req, res) => {
 
 
 // POST /donations - Create new donation by restaurant
-const pendingDonationCollection = client.db("replate").collection("pendingDonations");
+
 
 app.post('/pending-donations', async (req, res) => {
   try {
@@ -897,34 +993,22 @@ app.patch('/requests/:requestId/reject', async (req, res) => {
 //////////
 
 // GET /my-requests/:requesterId
-app.get('/my-requests/:requesterId', async (req, res) => {
+// GET /my-requests/:email
+app.get('/my-requests/:email', async (req, res) => {
   try {
-    const { requesterId } = req.params;
-
-    const requests = await requestsCollection.aggregate([
-      { $match: { requesterId } },
-      {
-        $addFields: {
-          donationObjectId: { $toObjectId: "$donationId" }
-        }
-      },
-      {
-        $lookup: {
-          from: "donations",
-          localField: "donationObjectId",
-          foreignField: "_id",
-          as: "donationDetails"
-        }
-      },
-      { $unwind: "$donationDetails" },
-      { $sort: { createdAt: -1 } }
-    ]).toArray();
+    const { email } = req.params;
+    const requests = await requestsCollection
+      .find({ charityEmail: email }) 
+      .toArray();
 
     res.send(requests);
   } catch (err) {
-    res.status(500).send({ error: 'Failed to fetch user requests', details: err.message });
+    console.error('Error fetching requests:', err);
+    res.status(500).send({ error: 'Failed to fetch requests' });
   }
 });
+
+
 
 // DELETE /requests/:requestId
 app.delete('/requests/:requestId', async (req, res) => {
