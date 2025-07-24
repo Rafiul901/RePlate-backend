@@ -286,7 +286,7 @@ app.post('/donations/:id/request', async (req, res) => {
       return res.status(409).send({ message: 'You have already requested this donation' });
     }
 
-    // ✅ Add more donation fields to request record
+    // Add request document
     const request = {
       donationId,
       donationTitle: donation.title || 'Untitled Donation',
@@ -294,7 +294,7 @@ app.post('/donations/:id/request', async (req, res) => {
       donationQuantity: donation.quantity_kg || donation.quantity || 'N/A',
       restaurantName: donation.restaurant || donation.restaurant_name || 'Unknown',
       restaurantEmail: donation.restaurant_email || donation.restaurantEmail || 'N/A',
-foodType: donation.foodType || 'Unknown',
+      foodType: donation.foodType || 'Unknown',
       requesterId,
       requesterName,
       charityEmail,
@@ -307,6 +307,12 @@ foodType: donation.foodType || 'Unknown',
 
     const requestResult = await requestsCollection.insertOne(request);
 
+    // ✅ Update donation status to 'Requested'
+    await donationCollection.updateOne(
+      { _id: new ObjectId(donationId) },
+      { $set: { status: 'Requested', charity: charityName } }
+    );
+
     res.send({
       message: 'Request submitted successfully',
       requestId: requestResult.insertedId
@@ -317,6 +323,7 @@ foodType: donation.foodType || 'Unknown',
     res.status(500).send({ error: 'Failed to submit request', details: err.message });
   }
 });
+
 
 
 
@@ -1014,19 +1021,34 @@ app.get('/my-requests/:email', async (req, res) => {
 app.delete('/requests/:requestId', async (req, res) => {
   try {
     const { requestId } = req.params;
+
     const request = await requestsCollection.findOne({ _id: new ObjectId(requestId) });
 
     if (!request) return res.status(404).send({ error: 'Request not found' });
+    
     if (request.status !== 'Pending') {
       return res.status(400).send({ error: 'Only pending requests can be canceled' });
     }
 
+    // 1. Delete the request
     const result = await requestsCollection.deleteOne({ _id: new ObjectId(requestId) });
-    res.send({ message: 'Request cancelled', result });
+
+    // 2. Set donation status to 'Available' and remove assigned charity (optional)
+    await donationCollection.updateOne(
+      { _id: new ObjectId(request.donationId) },
+      {
+        $set: { status: 'Available' },
+        $unset: { charity: "" } // optional: remove assigned charity field
+      }
+    );
+
+    res.send({ message: 'Request cancelled and donation is available again', result });
+
   } catch (err) {
     res.status(500).send({ error: 'Failed to cancel request', details: err.message });
   }
 });
+
 
 
 
