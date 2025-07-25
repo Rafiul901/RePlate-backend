@@ -67,6 +67,7 @@ app.delete('/pending-donations/:id', async (req, res) => {
   }
 });
 
+// GET verified donations
 app.get('/verified-donations', async (req, res) => {
   try {
     const donations = await donationCollection
@@ -77,17 +78,25 @@ app.get('/verified-donations', async (req, res) => {
     res.status(500).send({ error: 'Failed to fetch verified donations' });
   }
 });
+
+// PATCH to feature a donation
 app.patch('/donations/:id/feature', async (req, res) => {
   const { id } = req.params;
   const { isFeatured } = req.body;
 
   try {
     const result = await donationCollection.updateOne(
-      { _id: new ObjectId(id) },
+      {
+        _id: new ObjectId(id),
+        $or: [{ isFeatured: false }, { isFeatured: { $exists: false } }]
+      },
       { $set: { isFeatured } }
     );
+
+    console.log('Feature update result:', result);
     res.send(result);
   } catch (err) {
+    console.error('Error in feature update:', err);
     res.status(500).send({ error: 'Failed to feature donation', details: err.message });
   }
 });
@@ -262,6 +271,7 @@ app.post('/donations/:id/request', async (req, res) => {
     const {
       requesterId,
       pickupTime,
+      
       requesterName,
       charityEmail,
       charityName,
@@ -296,6 +306,7 @@ app.post('/donations/:id/request', async (req, res) => {
       restaurantEmail: donation.restaurant_email || donation.restaurantEmail || 'N/A',
       foodType: donation.foodType || 'Unknown',
       requesterId,
+      image: donation.image,
       requesterName,
       charityEmail,
       charityName: donation.charityName || 'Unknown',
@@ -327,8 +338,7 @@ app.post('/donations/:id/request', async (req, res) => {
 
 
 
-    // Get all requests for a donation
- // Get all requests made by a specific charity
+
 app.get('/donation-requests', async (req, res) => {
   try {
     const { charityEmail, status } = req.query;
@@ -669,6 +679,44 @@ app.get('/charity-role/transactions/:email', async (req, res) => {
   }
 });
 
+// For Admin or authorized Charity to view all requests
+app.get('/charity-role/transactions', async (req, res) => {
+  try {
+    console.log("Fetching all charity role transactions");
+
+    const roleRequests = await roleRequestsCollection
+      .find({})
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    const transactionIds = roleRequests.map(r => r.transactionId);
+
+    const transactions = await transactionsCollection
+      .find({ transactionId: { $in: transactionIds }, purpose: 'Charity Role Request' })
+      .toArray();
+
+    const result = roleRequests.map(request => {
+      const tx = transactions.find(t => t.transactionId === request.transactionId);
+      return {
+        transactionId: request.transactionId,
+        email: request.email,
+        amount: tx?.amount || 0,
+        date: tx?.date || request.createdAt,
+        status: request.status,
+        organizationName: request.organizationName,
+        mission: request.mission
+      };
+    });
+
+    console.log('Returning total results:', result.length);
+    res.send(result);
+  } catch (err) {
+    console.error('Error in GET /charity-role/transactions (all):', err);
+    res.status(500).send({ error: 'Failed to fetch all charity role transactions' });
+  }
+});
+
+
 
 app.delete('/reviews/:id', async (req, res) => {
   try {
@@ -815,8 +863,7 @@ app.post('/pending-donations', async (req, res) => {
 });
 
 
-// GET /pending-donations?email=restaurant@example.com
-// GET /pending-donations?email=restaurant@example.com
+
 app.get('/pending-donations', async (req, res) => {
   const email = req.query.email;
   if (!email) return res.status(400).send({ error: 'Email is required' });
@@ -860,9 +907,7 @@ app.patch('/pending-donations/:id', async (req, res) => {
 });
 
 ///////////
-// Add these endpoints to your existing backend code
 
-// Get all requests for a restaurant's donations
 // Add this route to your backend server
 app.get('/restaurant-requests', async (req, res) => {
   try {
@@ -962,6 +1007,21 @@ app.get('/my-requests/:email', async (req, res) => {
   }
 });
 
+app.get('/latest-charity-requests', async (req, res) => {
+  try {
+    const latestRequests = await requestsCollection
+      .find({})
+      .sort({ createdAt: -1 }) // Sort by newest
+      .limit(3)
+      .toArray();
+
+    res.send(latestRequests);
+  } catch (err) {
+    console.error('Error fetching latest charity requests:', err);
+    res.status(500).send({ error: 'Failed to fetch latest charity requests' });
+  }
+});
+
 
 
 // DELETE /requests/:requestId
@@ -997,8 +1057,7 @@ app.delete('/requests/:requestId', async (req, res) => {
 });
 
 
-//////ikkkkkkkkkkkkkkkk////////////////
-// Get received donations (picked up) for charity - separate from pickups endpoint
+
 // Test endpoint to check if route is working
 app.get('/charity/:charityEmail/test', (req, res) => {
   res.json({ 
@@ -1136,7 +1195,14 @@ app.get('/donations/:donationId/reviews', async (req, res) => {
     res.status(500).json({ error: 'Failed to fetch reviews', details: err.message });
   }
 });
-/////sdfgsdfgsdfgs////////////
+
+
+
+
+
+
+
+
 
 
 
