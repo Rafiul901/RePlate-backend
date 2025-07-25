@@ -21,7 +21,7 @@ const client = new MongoClient(uri, {
 async function run() {
   try {
     // Connect to MongoDB
-    await client.connect();
+    // await client.connect();
 
     // Get collections from "replate" database
     const donationCollection = client.db("replate").collection("donations");
